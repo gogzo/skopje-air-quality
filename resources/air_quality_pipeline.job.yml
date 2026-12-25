@@ -3,6 +3,9 @@ resources:
     air_quality_pipeline:
       name: air_quality_pipeline
       tasks:
+        - task_key: sensor_history
+          notebook_task:
+            notebook_path: ../src/09_sensor_history.py
         - task_key: bronze
           disabled: false
           email_notifications: {}

@@ -25,9 +25,11 @@ jobs:
         run: |
           uv run ingest/ingester.py --since "${SINCE:-$(date -u -d '2 days ago' +%F)}"
           uv run ingest/weather.py
+          uv run ingest/sensors.py
       - name: Upload to Databricks
         run: |
           databricks fs cp -r data/landing dbfs:/Volumes/airquality/raw/landing --overwrite
           databricks fs cp -r data/weather dbfs:/Volumes/airquality/raw/weather --overwrite
+          databricks fs cp -r data/sensors dbfs:/Volumes/airquality/raw/sensors --overwrite
       - name: Run the pipeline
         run: databricks bundle run air_quality_pipeline
