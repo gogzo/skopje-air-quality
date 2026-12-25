@@ -1,0 +1,1601 @@
+{
+  "datasets": [
+    {
+      "name": "zones",
+      "displayName": "zones",
+      "queryLines": [
+        "SELECT day, zone, typical_value\n",
+        "FROM airquality.gold.daily_zone_pm\n",
+        "WHERE measure_type = 'pm10' AND day < current_date()\n",
+        "UNION ALL\n",
+        "SELECT DISTINCT day, 'daily limit (50)' AS zone, 50.0 AS typical_value\n",
+        "FROM airquality.gold.daily_zone_pm\n",
+        "WHERE measure_type = 'pm10' AND day < current_date()\n"
+      ]
+    },
+    {
+      "name": "valley_days",
+      "displayName": "valley_days",
+      "queryLines": [
+        "SELECT day, typical_value,\n",
+        "       CASE WHEN typical_value > 50 THEN 1 ELSE 0 END AS over_limit\n",
+        "FROM airquality.gold.daily_zone_pm\n",
+        "WHERE measure_type = 'pm10' AND zone = 'valley' AND day < current_date()\n"
+      ]
+    },
+    {
+      "name": "hours",
+      "displayName": "hours",
+      "queryLines": [
+        "SELECT local_hour, typical_value\n",
+        "FROM airquality.gold.hourly_pattern\n",
+        "WHERE measure_type = 'pm10'\n"
+      ]
+    },
+    {
+      "name": "evening",
+      "displayName": "evening",
+      "queryLines": [
+        "SELECT ROUND(AVG(CASE WHEN local_hour BETWEEN 19 AND 22 THEN typical_value END)\n",
+        "           / AVG(CASE WHEN local_hour BETWEEN 12 AND 15 THEN typical_value END), 1) AS evening_ratio\n",
+        "FROM airquality.gold.hourly_pattern\n",
+        "WHERE measure_type = 'pm10'\n"
+      ]
+    },
+    {
+      "name": "wind",
+      "displayName": "wind",
+      "queryLines": [
+        "SELECT day, wind_mean, city_median\n",
+        "FROM airquality.gold.daily_pm_weather\n",
+        "WHERE measure_type = 'pm10' AND day < current_date()\n"
+      ]
+    },
+    {
+      "name": "sensors",
+      "displayName": "sensors",
+      "queryLines": [
+        "WITH health AS (\n",
+        "  SELECT sensor_id, COUNT(*) AS days,\n",
+        "         SUM(CASE WHEN is_healthy THEN 1 ELSE 0 END) AS healthy_days\n",
+        "  FROM airquality.silver.sensor_health\n",
+        "  WHERE measure_type = 'pm10' AND day < current_date()\n",
+        "  GROUP BY sensor_id\n",
+        "), odd AS (\n",
+        "  SELECT sensor_id, SUM(CASE WHEN odd THEN 1 ELSE 0 END) AS odd_hours,\n",
+        "         MAX(sensor_value) AS highest_hour\n",
+        "  FROM airquality.silver.neighbour_check\n",
+        "  GROUP BY sensor_id\n",
+        ")\n",
+        "SELECT e.sensor_id, e.lat, e.lon, e.elevation, e.vs_city,\n",
+        "       CASE WHEN e.elevation < 300 THEN 'valley' ELSE 'slopes' END AS zone,\n",
+        "       h.healthy_days, h.days, o.odd_hours, o.highest_hour,\n",
+        "       CASE WHEN o.odd_hours >= 10 THEN 'check: far above the others'\n",
+        "            WHEN e.vs_city < 0.1 THEN 'check: far below the others'\n",
+        "            WHEN h.healthy_days < 0.7 * h.days THEN 'check: often fails health test'\n",
+        "            ELSE 'ok' END AS status,\n",
+        "       CASE WHEN o.odd_hours >= 10 OR e.vs_city < 0.1\n",
+        "                 OR h.healthy_days < 0.7 * h.days THEN 1 ELSE 0 END AS needs_check\n",
+        "FROM airquality.gold.pm_by_elevation e\n",
+        "LEFT JOIN health h ON h.sensor_id = e.sensor_id\n",
+        "LEFT JOIN odd o ON o.sensor_id = e.sensor_id\n",
+        "ORDER BY needs_check DESC, o.odd_hours DESC\n"
+      ]
+    },
+    {
+      "name": "quality",
+      "displayName": "quality",
+      "queryLines": [
+        "SELECT COUNT(*) AS readings,\n",
+        "       COUNT(*) - COUNT(DISTINCT sensor_id, measure_type, measured_at) AS duplicates,\n",
+        "       date_format(from_utc_timestamp(MAX(measured_at), 'Europe/Skopje'), 'd MMM yyyy, HH:mm') AS last_reading\n",
+        "FROM airquality.silver.readings\n"
+      ]
+    },
+    {
+      "name": "quarantine",
+      "displayName": "quarantine",
+      "queryLines": [
+        "SELECT quarantine_reason, COUNT(*) AS readings,\n",
+        "       COUNT(DISTINCT sensor_id) AS sensors\n",
+        "FROM airquality.silver.readings_quarantine\n",
+        "GROUP BY quarantine_reason\n"
+      ]
+    },
+    {
+      "name": "daily_health",
+      "displayName": "daily_health",
+      "queryLines": [
+        "SELECT day, CASE WHEN is_healthy THEN 'passed' ELSE 'failed' END AS result,\n",
+        "       COUNT(*) AS sensors\n",
+        "FROM airquality.silver.sensor_health\n",
+        "WHERE measure_type = 'pm10' AND day < current_date()\n",
+        "GROUP BY 1, 2\n"
+      ]
+    },
+    {
+      "name": "daily_readings",
+      "displayName": "daily_readings",
+      "queryLines": [
+        "SELECT to_date(from_utc_timestamp(measured_at, 'Europe/Skopje')) AS day,\n",
+        "       COUNT(*) AS readings\n",
+        "FROM airquality.silver.readings\n",
+        "GROUP BY 1\n"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "overview",
+      "displayName": "Overview",
+      "layout": [
+        {
+          "widget": {
+            "name": "title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# Skopje Air Quality"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 4,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "subtitle",
+            "multilineTextboxSpec": {
+              "lines": [
+                "PM10 from public sensors, by day, hour, height and wind. Sources: pulse.eco and Open-Meteo."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 1,
+            "width": 4,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "filter-day",
+            "queries": [
+              {
+                "name": "filter_zones_day",
+                "query": {
+                  "datasetName": "zones",
+                  "fields": [
+                    {
+                      "name": "day",
+                      "expression": "`day`"
+                    },
+                    {
+                      "name": "day_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "filter_valley_days_day",
+                "query": {
+                  "datasetName": "valley_days",
+                  "fields": [
+                    {
+                      "name": "day",
+                      "expression": "`day`"
+                    },
+                    {
+                      "name": "day_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "filter_wind_day",
+                "query": {
+                  "datasetName": "wind",
+                  "fields": [
+                    {
+                      "name": "day",
+                      "expression": "`day`"
+                    },
+                    {
+                      "name": "day_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-date-range-picker",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "day",
+                    "displayName": "day",
+                    "queryName": "filter_zones_day"
+                  },
+                  {
+                    "fieldName": "day",
+                    "displayName": "day",
+                    "queryName": "filter_valley_days_day"
+                  },
+                  {
+                    "fieldName": "day",
+                    "displayName": "day",
+                    "queryName": "filter_wind_day"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Date range"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 0,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-over",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "valley_days",
+                  "fields": [
+                    {
+                      "name": "days_over",
+                      "expression": "SUM(`over_limit`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "days_over",
+                  "displayName": "Days over the limit"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Days over the limit",
+                "showDescription": true,
+                "description": "Valley, daily limit 50 µg/m³"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 1,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-days",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "valley_days",
+                  "fields": [
+                    {
+                      "name": "days_measured",
+                      "expression": "COUNT(`day`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "days_measured",
+                  "displayName": "Days measured"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Days measured",
+                "showDescription": true,
+                "description": "In the selected range"
+              }
+            }
+          },
+          "position": {
+            "x": 1,
+            "y": 2,
+            "width": 1,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-worst",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "valley_days",
+                  "fields": [
+                    {
+                      "name": "worst_day",
+                      "expression": "MAX(`typical_value`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "worst_day",
+                  "displayName": "Worst day (µg/m³)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Worst day (µg/m³)",
+                "showDescription": true,
+                "description": "Valley, typical sensor"
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 2,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-evening",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "evening",
+                  "fields": [
+                    {
+                      "name": "evening_ratio",
+                      "expression": "`evening_ratio`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "evening_ratio",
+                  "displayName": "Evening vs. afternoon"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Evening vs. afternoon",
+                "showDescription": true,
+                "description": "How many times higher, 19-22h against 12-15h, all days"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 2,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "zones-line",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "zones",
+                  "fields": [
+                    {
+                      "name": "day",
+                      "expression": "`day`"
+                    },
+                    {
+                      "name": "typical_value",
+                      "expression": "`typical_value`"
+                    },
+                    {
+                      "name": "zone",
+                      "expression": "`zone`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "day",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "axis": {
+                    "title": "Day"
+                  },
+                  "displayName": "Day"
+                },
+                "y": {
+                  "fieldName": "typical_value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "axis": {
+                    "title": "PM10 (µg/m³)"
+                  },
+                  "displayName": "PM10 (µg/m³)"
+                },
+                "color": {
+                  "fieldName": "zone",
+                  "displayName": "Zone",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "valley",
+                        "color": "#e76624"
+                      },
+                      {
+                        "value": "slopes",
+                        "color": "#338ced"
+                      },
+                      {
+                        "value": "daily limit (50)",
+                        "color": "#8a94a0"
+                      }
+                    ]
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Smog stays in the valley on calm days",
+                "showDescription": true,
+                "description": "Typical daily PM10. Valley: sensors below 300 m. Slopes: 300 m and above."
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 6,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "hours-line",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "hours",
+                  "fields": [
+                    {
+                      "name": "local_hour",
+                      "expression": "`local_hour`"
+                    },
+                    {
+                      "name": "typical_value",
+                      "expression": "`typical_value`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "local_hour",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "axis": {
+                    "title": "Hour of day"
+                  },
+                  "displayName": "Hour of day"
+                },
+                "y": {
+                  "fieldName": "typical_value",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "axis": {
+                    "title": "PM10 (µg/m³)"
+                  },
+                  "displayName": "PM10 (µg/m³)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "The air is worst in the evening",
+                "showDescription": true,
+                "description": "Typical PM10 per hour, all days"
+              },
+              "mark": {
+                "colors": [
+                  "#00a888"
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 12,
+            "width": 2,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "height-scatter",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sensors",
+                  "fields": [
+                    {
+                      "name": "elevation",
+                      "expression": "`elevation`"
+                    },
+                    {
+                      "name": "vs_city",
+                      "expression": "`vs_city`"
+                    },
+                    {
+                      "name": "zone",
+                      "expression": "`zone`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "scatter",
+              "encodings": {
+                "x": {
+                  "fieldName": "elevation",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "axis": {
+                    "title": "Height above sea level (m)"
+                  },
+                  "displayName": "Height above sea level (m)"
+                },
+                "y": {
+                  "fieldName": "vs_city",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "axis": {
+                    "title": "PM10 vs. city (1 = same)"
+                  },
+                  "displayName": "PM10 vs. city (1 = same)"
+                },
+                "color": {
+                  "fieldName": "zone",
+                  "displayName": "Zone",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "valley",
+                        "color": "#e76624"
+                      },
+                      {
+                        "value": "slopes",
+                        "color": "#338ced"
+                      }
+                    ]
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Cleaner air above 300 m",
+                "showDescription": true,
+                "description": "One dot per sensor, polluted hours only"
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 12,
+            "width": 2,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "wind-scatter",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "wind",
+                  "fields": [
+                    {
+                      "name": "wind_mean",
+                      "expression": "`wind_mean`"
+                    },
+                    {
+                      "name": "city_median",
+                      "expression": "`city_median`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "scatter",
+              "encodings": {
+                "x": {
+                  "fieldName": "wind_mean",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "axis": {
+                    "title": "Average wind (km/h)"
+                  },
+                  "displayName": "Average wind (km/h)"
+                },
+                "y": {
+                  "fieldName": "city_median",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "axis": {
+                    "title": "PM10 (µg/m³)"
+                  },
+                  "displayName": "PM10 (µg/m³)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Windier days have cleaner air",
+                "showDescription": true,
+                "description": "One dot per day"
+              },
+              "mark": {
+                "colors": [
+                  "#00a888"
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 12,
+            "width": 2,
+            "height": 7
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS"
+    },
+    {
+      "name": "sensors",
+      "displayName": "Sensors",
+      "layout": [
+        {
+          "widget": {
+            "name": "s-title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# Sensors"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "s-sub",
+            "multilineTextboxSpec": {
+              "lines": [
+                "Which sensors can we trust, and which ones should someone look at?"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 1,
+            "width": 6,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "s-kpi-all",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sensors",
+                  "fields": [
+                    {
+                      "name": "sensors_compared",
+                      "expression": "COUNT(`sensor_id`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sensors_compared",
+                  "displayName": "Sensors compared"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Sensors compared",
+                "showDescription": true,
+                "description": "With at least 24 polluted hours of data"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "s-kpi-check",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sensors",
+                  "fields": [
+                    {
+                      "name": "sensors_to_check",
+                      "expression": "SUM(`needs_check`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sensors_to_check",
+                  "displayName": "Sensors to check"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Sensors to check",
+                "showDescription": true,
+                "description": "Far above, far below, or often failing"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "s-table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sensors",
+                  "fields": [
+                    {
+                      "name": "sensor_id",
+                      "expression": "`sensor_id`"
+                    },
+                    {
+                      "name": "status",
+                      "expression": "`status`"
+                    },
+                    {
+                      "name": "zone",
+                      "expression": "`zone`"
+                    },
+                    {
+                      "name": "elevation",
+                      "expression": "`elevation`"
+                    },
+                    {
+                      "name": "vs_city",
+                      "expression": "`vs_city`"
+                    },
+                    {
+                      "name": "healthy_days",
+                      "expression": "`healthy_days`"
+                    },
+                    {
+                      "name": "odd_hours",
+                      "expression": "`odd_hours`"
+                    },
+                    {
+                      "name": "highest_hour",
+                      "expression": "`highest_hour`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "sensor_id",
+                    "displayName": "Sensor",
+                    "title": "Sensor",
+                    "type": "string",
+                    "displayAs": "string",
+                    "alignContent": "left",
+                    "visible": true,
+                    "order": 100000,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true
+                  },
+                  {
+                    "fieldName": "status",
+                    "displayName": "Status",
+                    "title": "Status",
+                    "type": "string",
+                    "displayAs": "string",
+                    "alignContent": "left",
+                    "visible": true,
+                    "order": 100001,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true
+                  },
+                  {
+                    "fieldName": "zone",
+                    "displayName": "Zone",
+                    "title": "Zone",
+                    "type": "string",
+                    "displayAs": "string",
+                    "alignContent": "left",
+                    "visible": true,
+                    "order": 100002,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true
+                  },
+                  {
+                    "fieldName": "elevation",
+                    "displayName": "Height (m)",
+                    "title": "Height (m)",
+                    "type": "float",
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "visible": true,
+                    "order": 100003,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "numberFormat": "0"
+                  },
+                  {
+                    "fieldName": "vs_city",
+                    "displayName": "PM10 vs. city",
+                    "title": "PM10 vs. city",
+                    "type": "float",
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "visible": true,
+                    "order": 100004,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "numberFormat": "0.00"
+                  },
+                  {
+                    "fieldName": "healthy_days",
+                    "displayName": "Healthy days",
+                    "title": "Healthy days",
+                    "type": "integer",
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "visible": true,
+                    "order": 100005,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "numberFormat": "0"
+                  },
+                  {
+                    "fieldName": "odd_hours",
+                    "displayName": "Odd hours",
+                    "title": "Odd hours",
+                    "type": "integer",
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "visible": true,
+                    "order": 100006,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "numberFormat": "0"
+                  },
+                  {
+                    "fieldName": "highest_hour",
+                    "displayName": "Highest hour (µg/m³)",
+                    "title": "Highest hour (µg/m³)",
+                    "type": "float",
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "visible": true,
+                    "order": 100007,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "numberFormat": "0"
+                  }
+                ]
+              },
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
+              "frame": {
+                "showTitle": true,
+                "title": "Sensor overview",
+                "showDescription": true,
+                "description": "Odd hour: more than 3 times, and 100 µg/m³ above, the nearby sensors or the city"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 6,
+            "height": 10
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS"
+    },
+    {
+      "name": "quality",
+      "displayName": "Data quality",
+      "layout": [
+        {
+          "widget": {
+            "name": "q-title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# Data quality"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "q-sub",
+            "multilineTextboxSpec": {
+              "lines": [
+                "Is the data complete, recent and free of duplicates?"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 1,
+            "width": 6,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "q-kpi-last",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "quality",
+                  "fields": [
+                    {
+                      "name": "last_reading",
+                      "expression": "`last_reading`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "last_reading",
+                  "displayName": "Latest reading"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Latest reading",
+                "showDescription": true,
+                "description": "Skopje time"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "q-kpi-read",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "quality",
+                  "fields": [
+                    {
+                      "name": "readings",
+                      "expression": "`readings`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "readings",
+                  "displayName": "Readings in silver"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Readings in silver",
+                "showDescription": true,
+                "description": "All pollutants"
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 2,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "q-kpi-dup",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "quality",
+                  "fields": [
+                    {
+                      "name": "duplicates",
+                      "expression": "`duplicates`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "duplicates",
+                  "displayName": "Duplicate readings"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Duplicate readings",
+                "showDescription": true,
+                "description": "Should always be 0"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 2,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "q-readings",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "daily_readings",
+                  "fields": [
+                    {
+                      "name": "day",
+                      "expression": "`day`"
+                    },
+                    {
+                      "name": "readings",
+                      "expression": "`readings`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "day",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "axis": {
+                    "title": "Day"
+                  },
+                  "displayName": "Day"
+                },
+                "y": {
+                  "fieldName": "readings",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "axis": {
+                    "title": "Readings"
+                  },
+                  "displayName": "Readings"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Readings per day",
+                "showDescription": true,
+                "description": "A sudden drop means missing data. The latest day may be incomplete."
+              },
+              "mark": {
+                "colors": [
+                  "#00a888"
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 3,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "q-health",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "daily_health",
+                  "fields": [
+                    {
+                      "name": "day",
+                      "expression": "`day`"
+                    },
+                    {
+                      "name": "sensors",
+                      "expression": "`sensors`"
+                    },
+                    {
+                      "name": "result",
+                      "expression": "`result`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "day",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "axis": {
+                    "title": "Day"
+                  },
+                  "displayName": "Day"
+                },
+                "y": {
+                  "fieldName": "sensors",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "axis": {
+                    "title": "Sensors"
+                  },
+                  "displayName": "Sensors"
+                },
+                "color": {
+                  "fieldName": "result",
+                  "displayName": "Result",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "passed",
+                        "color": "#6b7785"
+                      },
+                      {
+                        "value": "failed",
+                        "color": "#e5484d"
+                      }
+                    ]
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Sensor health check per day",
+                "showDescription": true,
+                "description": "PM10 sensors. Failed sensors are left out of the averages."
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 5,
+            "width": 3,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "q-quarantine",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "quarantine",
+                  "fields": [
+                    {
+                      "name": "quarantine_reason",
+                      "expression": "`quarantine_reason`"
+                    },
+                    {
+                      "name": "readings",
+                      "expression": "`readings`"
+                    },
+                    {
+                      "name": "sensors",
+                      "expression": "`sensors`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "quarantine_reason",
+                    "displayName": "Reason",
+                    "title": "Reason",
+                    "type": "string",
+                    "displayAs": "string",
+                    "alignContent": "left",
+                    "visible": true,
+                    "order": 100000,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true
+                  },
+                  {
+                    "fieldName": "readings",
+                    "displayName": "Readings",
+                    "title": "Readings",
+                    "type": "integer",
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "visible": true,
+                    "order": 100001,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "numberFormat": "0"
+                  },
+                  {
+                    "fieldName": "sensors",
+                    "displayName": "Sensors",
+                    "title": "Sensors",
+                    "type": "integer",
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "visible": true,
+                    "order": 100002,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "numberFormat": "0"
+                  }
+                ]
+              },
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
+              "frame": {
+                "showTitle": true,
+                "title": "Quarantined readings",
+                "showDescription": true,
+                "description": "Kept for review, never used in the results"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 12,
+            "width": 6,
+            "height": 4
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS"
+    }
+  ]
+}
