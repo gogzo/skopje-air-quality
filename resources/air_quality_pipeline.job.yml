@@ -1,0 +1,99 @@
+resources:
+  jobs:
+    air_quality_pipeline:
+      name: air_quality_pipeline
+      tasks:
+        - task_key: bronze
+          disabled: false
+          email_notifications: {}
+          notebook_task:
+            notebook_path: ../src/01_bronze_readings.ipynb
+            source: WORKSPACE
+          run_if: ALL_SUCCESS
+          timeout_seconds: 0
+          webhook_notifications: {}
+        - task_key: silver
+          depends_on:
+            - task_key: bronze
+          disabled: false
+          email_notifications: {}
+          notebook_task:
+            notebook_path: ../src/02_silver_readings_incremental.ipynb
+            source: WORKSPACE
+          run_if: ALL_SUCCESS
+          timeout_seconds: 0
+          webhook_notifications: {}
+        - task_key: flagged
+          depends_on:
+            - task_key: silver
+          disabled: false
+          email_notifications: {}
+          notebook_task:
+            notebook_path: ../src/03_readings_flagged.ipynb
+            source: WORKSPACE
+          run_if: ALL_SUCCESS
+          timeout_seconds: 0
+          webhook_notifications: {}
+        - task_key: sensor_health
+          depends_on:
+            - task_key: flagged
+          disabled: false
+          email_notifications: {}
+          notebook_task:
+            notebook_path: ../src/04_sensor_health.ipynb
+            source: WORKSPACE
+          run_if: ALL_SUCCESS
+          timeout_seconds: 0
+          webhook_notifications: {}
+        - task_key: gold
+          depends_on:
+            - task_key: sensor_health
+          disabled: false
+          email_notifications: {}
+          notebook_task:
+            notebook_path: ../src/05_gold_daily.ipynb
+            source: WORKSPACE
+          run_if: ALL_SUCCESS
+          timeout_seconds: 0
+          webhook_notifications: {}
+        - task_key: neighbours
+          depends_on:
+            - task_key: silver
+          disabled: false
+          email_notifications: {}
+          notebook_task:
+            notebook_path: ../src/07_neighbours.ipynb
+            source: WORKSPACE
+          run_if: ALL_SUCCESS
+          timeout_seconds: 0
+          webhook_notifications: {}
+        - task_key: weather
+          depends_on:
+            - task_key: gold
+          disabled: false
+          email_notifications: {}
+          notebook_task:
+            notebook_path: ../src/06_weather.ipynb
+            source: WORKSPACE
+          run_if: ALL_SUCCESS
+          timeout_seconds: 0
+          webhook_notifications: {}
+        - task_key: elevation
+          depends_on:
+            - task_key: gold
+            - task_key: neighbours
+          disabled: false
+          email_notifications: {}
+          notebook_task:
+            notebook_path: ../src/08_elevation.ipynb
+            source: WORKSPACE
+          run_if: ALL_SUCCESS
+          timeout_seconds: 0
+      email_notifications:
+        no_alert_for_skipped_runs: false
+      max_concurrent_runs: 1
+      performance_target: PERFORMANCE_OPTIMIZED
+      queue:
+        enabled: true
+      timeout_seconds: 0
+      webhook_notifications: {}

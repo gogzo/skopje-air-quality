@@ -1,0 +1,12 @@
+bundle:
+  name: skopje-air-quality
+
+include:
+  - resources/*.yml
+
+targets:
+  dev:
+    mode: development
+    default: true
+    workspace:
+      host: https://dbc-a62e88a6-69cf.cloud.databricks.com
