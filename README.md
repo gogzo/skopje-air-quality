@@ -40,9 +40,10 @@ flowchart LR
 | **Bronze** | Auto Loader reads only new or changed files. Append-only, so duplicates are allowed here. |
 | **Silver** | Removes duplicates, sets data types, and sends invalid rows to quarantine. Updated with MERGE. |
 | **Checks** | Flags spikes, scores each sensor's health per day, and compares sensors with others within 2 km. |
+| **Sensor history** | Keeps every version of a sensor's location and status, with the dates when it was valid (SCD type 2). |
 | **Gold** | Small tables that answer the questions above and feed the dashboard. |
 
-All eight notebooks run as one Databricks Job, defined in code and deployed with Databricks Asset Bundles.
+All nine notebooks run as one Databricks Job, defined in code and deployed with Databricks Asset Bundles.
 
 ![Pipeline](docs/pipeline.png)
 
@@ -52,6 +53,8 @@ All eight notebooks run as one Databricks Job, defined in code and deployed with
 - **Loading the same data twice is harmless.** The scheduled run always fetches from two days back, so one failed day repairs itself. After reloading files, bronze had 475,830 rows and silver had 305,721, with no duplicates.
 - **Simple rules in silver, context rules after it.** A spike can only be judged next to the previous reading, which may not be in the newest batch. Those checks run on the full table instead.
 - **Suspicious is not the same as wrong.** Impossible values go to quarantine. Unusual ones are flagged and kept, because they may be real pollution.
+- **Sensor details are never overwritten.** If a sensor moves, both locations stay in the table, so old readings can still be explained. The history starts on 25 December 2026, when the daily snapshots began.
+- **Tuning only where it pays off.** On a 31 million row test table, clustering cut the data read by about 26 times, and a broadcast join took 1.8 s instead of 9.0 s. The real table is too small to need either. See [performance experiments](docs/performance.md).
 - **Databricks is more than this data needs.** One machine could handle this volume. I used it to learn the patterns that matter when the data is bigger.
 
 ## What went wrong, and what I learned
@@ -72,12 +75,13 @@ All eight notebooks run as one Databricks Job, defined in code and deployed with
 ## Project structure
 
 ```
-ingest/       scripts that fetch pollution, weather and sensor heights
-src/          the pipeline notebooks and cleaning.py (the cleaning rules)
-tests/        tests for the cleaning rules, run on every push
+ingest/       scripts that fetch pollution, weather, sensor heights and sensor details
+src/          the pipeline notebooks, cleaning.py and history.py (tested logic)
+tests/        tests for the cleaning rules and sensor history, run on every push
 resources/    the Databricks Job
 dashboards/   the dashboard, ready to import
 explore/      first look at the data
+docs/         screenshots and performance experiments
 ```
 
 ## Run it yourself
@@ -85,17 +89,19 @@ explore/      first look at the data
 You need [uv](https://docs.astral.sh/uv/), the [Databricks CLI](https://docs.databricks.com/dev-tools/cli/) and a Databricks workspace.
 
 1. Create a catalog called `airquality` with the schemas `raw`, `bronze`, `silver` and `gold`.
-2. In `raw`, create the volumes `landing`, `weather`, `elevation` and `checkpoints`.
+2. In `raw`, create the volumes `landing`, `weather`, `elevation`, `sensors` and `checkpoints`.
 3. Set your workspace address in `databricks.yml`, then run:
 
 ```bash
 uv run ingest/ingester.py --since 2026-12-11
 uv run ingest/weather.py
 uv run ingest/elevation.py
+uv run ingest/sensors.py
 
 databricks fs cp -r data/landing dbfs:/Volumes/airquality/raw/landing --overwrite
 databricks fs cp -r data/weather dbfs:/Volumes/airquality/raw/weather --overwrite
 databricks fs cp -r data/elevation dbfs:/Volumes/airquality/raw/elevation --overwrite
+databricks fs cp -r data/sensors dbfs:/Volumes/airquality/raw/sensors --overwrite
 
 databricks bundle deploy
 databricks bundle run air_quality_pipeline
